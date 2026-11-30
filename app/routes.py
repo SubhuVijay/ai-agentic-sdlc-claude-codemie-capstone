@@ -1,25 +1,65 @@
-from flask import render_template, request, redirect, url_for, flash
+from flask import render_template, request, redirect, url_for, flash, jsonify
 from app import app, db
+from app.errors import wants_json_response, make_error, VALIDATION_ERROR
 from app.models import Entry
 
 TITLE_MAX = 64
 DESCRIPTION_MAX = 120
 
+def _text(value):
+    return value.strip() if isinstance(value, str) else value
+
+
 def read_entry_form(form):
     values = {
-        'title': (form.get('title') or '').strip(),
-        'description': (form.get('description') or '').strip(),
+        'title': _text(form.get('title')) or '',
+        'description': _text(form.get('description')) or '',
     }
     errors = {}
-    if not values['title']:
+    for field in ('title', 'description'):
+        if not isinstance(values[field], str):
+            errors[field] = '%s must be a string.' % field.capitalize()
+            values[field] = ''
+    if 'title' in errors:
+        pass
+    elif not values['title']:
         errors['title'] = 'Title is required.'
     elif len(values['title']) > TITLE_MAX:
         errors['title'] = 'Title must be %d characters or fewer.' % TITLE_MAX
-    if not values['description']:
+    if 'description' in errors:
+        pass
+    elif not values['description']:
         errors['description'] = 'Description is required.'
     elif len(values['description']) > DESCRIPTION_MAX:
         errors['description'] = 'Description must be %d characters or fewer.' % DESCRIPTION_MAX
     return values, errors
+
+
+def read_entry_request():
+    """Read and validate the entry payload: JSON for API callers, form data otherwise."""
+    if request.is_json:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return {}, {'body': 'Request body must be a JSON object.'}
+    else:
+        data = request.form
+    values, errors = read_entry_form(data)
+    if 'status' in data:
+        status = data.get('status')
+        if request.is_json and not isinstance(status, bool):
+            errors['status'] = 'Status must be a boolean.'
+        else:
+            values['status'] = status
+    return values, errors
+
+
+def entry_json(entry):
+    return {'id': entry.id, 'title': entry.title, 'description': entry.description, 'status': entry.status}
+
+
+def validation_error_response(errors):
+    return make_error(VALIDATION_ERROR, 'Validation failed.', 400, errors)
+
 
 @app.route('/')
 def index():
@@ -37,17 +77,26 @@ def new_entry():
 
 @app.route('/entries', methods=['POST'])
 def create_entry():
-    values, errors = read_entry_form(request.form)
+    values, errors = read_entry_request()
+    if errors and wants_json_response():
+        return validation_error_response(errors)
     if errors:
         return render_template('entry_form.html', heading='Create entry', submit_label='Create',
                                form_action=url_for('create_entry'), values=values, errors=errors)
-    db.session.add(Entry(title=values['title'], description=values['description']))
+    entry = Entry(title=values['title'], description=values['description'])
+    if request.is_json:
+        entry.status = values.get('status', False)
+    db.session.add(entry)
     db.session.commit()
+    if wants_json_response():
+        return jsonify(entry_json(entry)), 201
     flash('Entry created.', 'success')
     return redirect(url_for('index'))
 
 @app.route('/add', methods=['POST'])
 def add():
+    if request.is_json:
+        return create_entry()
     return redirect(url_for('create_entry'), code=307)
 
 @app.route('/entries/<int:id>/edit')
@@ -60,13 +109,19 @@ def edit_entry(id):
 @app.route('/entries/<int:id>', methods=['POST'])
 def update_entry(id):
     entry = Entry.query.get_or_404(id)
-    values, errors = read_entry_form(request.form)
+    values, errors = read_entry_request()
+    if errors and wants_json_response():
+        return validation_error_response(errors)
     if errors:
         return render_template('entry_form.html', heading='Edit entry', submit_label='Update',
                                form_action=url_for('update_entry', id=entry.id), values=values, errors=errors)
     entry.title = values['title']
     entry.description = values['description']
+    if request.is_json and 'status' in values:
+        entry.status = values['status']
     db.session.commit()
+    if wants_json_response():
+        return jsonify(entry_json(entry))
     flash('Entry updated.', 'success')
     return redirect(url_for('index'))
 
@@ -76,6 +131,8 @@ def updateRoute(id):
 
 @app.route('/update/<int:id>', methods=['POST'])
 def update(id):
+    if request.is_json:
+        return update_entry(id)
     return redirect(url_for('update_entry', id=id), code=307)
 
 @app.route('/entries/<int:id>/delete')
@@ -107,11 +164,3 @@ def toggle_entry(id):
 def turn(id):
     return redirect(url_for('index'))
 
-@app.errorhandler(404)
-def not_found(e):
-    return render_template('errors/404.html'), 404
-
-@app.errorhandler(500)
-def server_error(e):
-    db.session.rollback()
-    return render_template('errors/500.html'), 500
