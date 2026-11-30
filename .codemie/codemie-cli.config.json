@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "activeProfile": "Subramanian V",
+  "profiles": {
+    "Subramanian V": {
+      "provider": "ai-run-sso",
+      "apiKey": "sso-provided",
+      "baseUrl": "https://codemie.lab.epam.com/code-assistant-api",
+      "model": "claude-sonnet-5-5",
+      "haikuModel": "claude-haiku-5-5",
+      "sonnetModel": "claude-sonnet-5-5",
+      "opusModel": "claude-opus-5-5",
+      "name": "Subramanian V"
+    }
+  },
+  "workspace": {
+    "codeMieUrl": "https://codemie.lab.epam.com",
+    "codeMieProject": "subramanian_vijayakumar@epam.com"
+  },
+  "codemieAssistants": [
+    {
+      "id": "df0b9fba-0133-4166-81da-0f771554b2e4",
+      "name": "SDLC-ORCHESTRATOR",
+      "slug": "sdlc-orchestrator",
+      "description": "SDLC-ORCHESTRATOR",
+      "project": "subramanian_vijayakumar@epam.com",
+      "registeredAt": "2026-11-30T20:10:42.899Z",
+      "registrationMode": "agent",
+      "agentTargets": [
+        "claude"
+      ]
+    }
+  ]
+}

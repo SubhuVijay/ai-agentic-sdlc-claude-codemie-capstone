@@ -1,0 +1,24 @@
+# .ai-sdlc/context.yml
+schema_version: 1
+
+project:
+  name: ai-agentic-sdlc-claude-codemie-capstone
+
+repo:
+  provider: github
+  owner: SubhuVijay
+  name: ai-agentic-sdlc-claude-codemie-capstone
+  default_branch: main
+  base_url: https://github.com/SubhuVijay/ai-agentic-sdlc-claude-codemie-capstone
+
+jira:
+  project_key: KAN
+  label_default: ai-sdlc
+
+confluence:
+  space_key: ASC
+
+conventions:
+  issue_key_regex: '(?i)\bKAN-\d+\b'
+  branch_issue_key_regex: '(?i)\bKAN-\d+\b'
+  pr_issue_key_regex: '(?i)\bKAN-\d+\b'
