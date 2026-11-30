@@ -123,6 +123,22 @@ playwright install chromium
 pytest e2e -q
 ```
 
+## Scripts
+
+PowerShell helpers in `scripts/` wrap the setup, database, run and test commands. Run them from the repo root. They use the `venv` folder and set `FLASK_APP=crudapp.py` for you.
+
+```powershell
+.\scripts\bootstrap.ps1                      # create venv, install requirements (add -Dev for pytest/Playwright)
+.\scripts\db-init.ps1                        # no-op here: migrations/ is already committed
+.\scripts\db-migrate.ps1 -Message "..."      # generate a migration after editing models
+.\scripts\db-upgrade.ps1                     # apply migrations, creates app/app.db
+.\scripts\run.ps1                            # flask run (optional -BindHost, -Port)
+.\scripts\test.ps1                           # pytest if available, otherwise smoke checks
+.\scripts\package.ps1                        # optional: dist/flask-crudapp.zip
+```
+
+If PowerShell blocks the scripts, run `Set-ExecutionPolicy -Scope Process RemoteSigned` first.
+
 ## Project layout
 
 ```
