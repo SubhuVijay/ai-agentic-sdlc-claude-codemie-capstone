@@ -250,6 +250,180 @@ def test_server_error_renders_500_and_rolls_back(app, client, csrf, entry_count,
     assert entry_count() == 0
 
 
+# ---- list query: search / filter / sort / pagination -----------------------
+
+import re
+
+from app.routes import PAGE_SIZE
+
+
+def row_titles(html):
+    """Titles shown in the table, in display order."""
+    return re.findall(r'<td><strong>(.*?)</strong></td>', html)
+
+
+@pytest.fixture
+def seeded(make_entry):
+    make_entry(title='Buy milk', description='Two litres', status=False)
+    make_entry(title='Walk dog', description='Evening MILK run', status=True)
+    make_entry(title='apple pie', description='Bake', status=True)
+    make_entry(title='Zebra', description='Stripes', status=False)
+
+
+def test_search_matches_title_and_description_case_insensitive(client, seeded):
+    html = client.get('/?q=MILK').get_data(as_text=True)
+    assert row_titles(html) == ['Buy milk', 'Walk dog']
+    assert row_titles(client.get('/?q=stripes').get_data(as_text=True)) == ['Zebra']
+
+
+def test_search_treats_wildcards_literally(client, seeded):
+    assert row_titles(client.get('/?q=%25').get_data(as_text=True)) == []
+    assert row_titles(client.get('/?q=_').get_data(as_text=True)) == []
+
+
+def test_search_no_results_shows_no_results_state(client, seeded):
+    html = client.get('/?q=nothing-matches').get_data(as_text=True)
+    assert 'id="no-results"' in html
+    assert 'id="empty-state"' not in html
+    assert 'id="list-controls"' in html
+
+
+def test_empty_dataset_keeps_empty_state_even_with_params(client):
+    html = client.get('/?q=x&status=done').get_data(as_text=True)
+    assert 'id="empty-state"' in html
+    assert 'id="no-results"' not in html
+
+
+@pytest.mark.parametrize('status,expected', [
+    ('all', ['Buy milk', 'Walk dog', 'apple pie', 'Zebra']),
+    ('done', ['Walk dog', 'apple pie']),
+    ('not_done', ['Buy milk', 'Zebra']),
+])
+def test_status_filter(client, seeded, status, expected):
+    assert row_titles(client.get(f'/?status={status}').get_data(as_text=True)) == expected
+
+
+def test_search_and_status_combine(client, seeded):
+    html = client.get('/?q=milk&status=done').get_data(as_text=True)
+    assert row_titles(html) == ['Walk dog']
+
+
+@pytest.mark.parametrize('sort,expected', [
+    ('id_asc', ['Buy milk', 'Walk dog', 'apple pie', 'Zebra']),
+    ('title_asc', ['apple pie', 'Buy milk', 'Walk dog', 'Zebra']),
+    ('title_desc', ['Zebra', 'Walk dog', 'Buy milk', 'apple pie']),
+    ('status_asc', ['Buy milk', 'Zebra', 'Walk dog', 'apple pie']),
+    ('status_desc', ['Walk dog', 'apple pie', 'Buy milk', 'Zebra']),
+])
+def test_sorting(client, seeded, sort, expected):
+    assert row_titles(client.get(f'/?sort={sort}').get_data(as_text=True)) == expected
+
+
+def test_controls_reflect_active_selection(client, seeded):
+    html = client.get('/?q=milk&status=done&sort=title_desc').get_data(as_text=True)
+    assert 'value="milk"' in html
+    assert '<option value="done" selected>' in html
+    assert '<option value="title_desc" selected>' in html
+
+
+def test_pagination_slices_and_links_preserve_filters(client, make_entry):
+    for i in range(PAGE_SIZE + 3):
+        make_entry(title=f'Item {i:02d}', description='bulk')
+    page1 = row_titles(client.get('/?q=bulk').get_data(as_text=True))
+    page2_html = client.get('/?q=bulk&page=2').get_data(as_text=True)
+    assert len(page1) == PAGE_SIZE
+    assert row_titles(page2_html) == ['Item 10', 'Item 11', 'Item 12']
+    assert 'id="pagination"' in page2_html
+    assert 'q=bulk' in re.search(r'rel="prev"\s+href="([^"]+)"', page2_html).group(1)
+
+
+def test_no_pagination_for_single_page(client, seeded):
+    assert 'id="pagination"' not in client.get('/').get_data(as_text=True)
+
+
+def test_page_beyond_last_clamps_to_last_page(client, make_entry):
+    for i in range(PAGE_SIZE + 1):
+        make_entry(title=f'Item {i:02d}')
+    assert row_titles(client.get('/?page=999').get_data(as_text=True)) == [f'Item {PAGE_SIZE:02d}']
+
+
+@pytest.mark.parametrize('query', [
+    'page=-1', 'page=0', 'page=abc', 'page=', 'page=1.5',
+    'sort=bogus', 'sort=title_asc;DROP', 'status=bogus', 'status=', 'q=',
+])
+def test_invalid_params_fall_back_to_defaults(client, seeded, query):
+    resp = client.get('/?' + query)
+    assert resp.status_code == 200
+    assert row_titles(resp.get_data(as_text=True)) == ['Buy milk', 'Walk dog', 'apple pie', 'Zebra']
+
+
+def test_overlong_query_is_truncated_not_an_error(client, seeded):
+    assert client.get('/?q=' + 'x' * 5000).status_code == 200
+
+
+# ---- list state preservation -----------------------------------------------
+
+STATE = 'q=milk&status=done&sort=title_asc'
+
+
+def test_row_links_and_forms_carry_list_state(client, make_entry):
+    entry_id = make_entry(title='milk', status=True)
+    html = client.get('/?' + STATE).get_data(as_text=True).replace('&amp;', '&')
+    for path in (f'/entries/{entry_id}/edit', f'/entries/{entry_id}/delete',
+                 f'/entries/{entry_id}/toggle'):
+        match = re.search(re.escape(path) + r'\?([^"]+)"', html)
+        assert match, path
+        assert set(match.group(1).split('&')) == set(STATE.split('&'))
+
+
+def test_forms_and_cancel_links_carry_list_state(client, make_entry):
+    entry_id = make_entry(title='milk', status=True)
+    for path in (f'/entries/{entry_id}/edit', f'/entries/{entry_id}/delete'):
+        html = client.get(f'{path}?{STATE}').get_data(as_text=True).replace('&amp;', '&')
+        # form action and Cancel link both carry the full state
+        assert len(re.findall(r'\?q=milk&status=done&sort=title_asc"', html)) == 2
+
+
+def location_params(resp):
+    from urllib.parse import urlparse, parse_qs
+    return {k: v[0] for k, v in parse_qs(urlparse(resp.headers['Location']).query).items()}
+
+
+def test_toggle_redirect_preserves_state(client, csrf, make_entry):
+    entry_id = make_entry(title='milk', status=True)
+    resp = client.post(f'/entries/{entry_id}/toggle?{STATE}&page=1', data={'csrf_token': csrf('/')})
+    assert resp.status_code == 302
+    assert location_params(resp) == {'q': 'milk', 'status': 'done', 'sort': 'title_asc'}
+
+
+def test_delete_redirect_preserves_state(client, csrf, make_entry):
+    entry_id = make_entry(title='milk')
+    resp = client.post(f'/entries/{entry_id}/delete?{STATE}&page=2', data={'csrf_token': csrf('/')})
+    assert resp.status_code == 302
+    assert location_params(resp) == {'q': 'milk', 'status': 'done', 'sort': 'title_asc', 'page': '2'}
+
+
+def test_update_redirect_preserves_state(client, csrf, make_entry):
+    entry_id = make_entry(title='milk')
+    resp = client.post(f'/entries/{entry_id}?{STATE}', data={
+        'title': 'milk 2', 'description': 'd', 'csrf_token': csrf('/')})
+    assert resp.status_code == 302
+    assert location_params(resp) == {'q': 'milk', 'status': 'done', 'sort': 'title_asc'}
+
+
+def test_create_redirect_preserves_state(client, csrf):
+    resp = client.post(f'/entries?{STATE}', data={
+        'title': 'milk', 'description': 'd', 'csrf_token': csrf()})
+    assert location_params(resp) == {'q': 'milk', 'status': 'done', 'sort': 'title_asc'}
+
+
+def test_redirect_drops_invalid_state(client, csrf, make_entry):
+    entry_id = make_entry()
+    resp = client.post(f'/entries/{entry_id}/toggle?page=abc&sort=bogus&status=x',
+                       data={'csrf_token': csrf('/')})
+    assert resp.headers['Location'].endswith('/')
+
+
 # ---- isolation -------------------------------------------------------------
 
 def test_tests_use_isolated_database(app):

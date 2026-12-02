@@ -3,6 +3,28 @@
 {% block content %}
 
 <div class="container">
+    {% if has_entries %}
+    <form class="form-inline mb-3" id="list-controls" method="get" action="{{ url_for('index') }}">
+        <label class="sr-only" for="q">Search</label>
+        <input class="form-control mr-2" type="search" id="q" name="q" value="{{ q }}"
+               maxlength="120" placeholder="Search title or description">
+        <label class="sr-only" for="status">Status</label>
+        <select class="form-control mr-2" id="status" name="status">
+            {% for value, label in status_options %}
+            <option value="{{ value }}"{{ ' selected' if value == status }}>{{ label }}</option>
+            {% endfor %}
+        </select>
+        <label class="sr-only" for="sort">Sort by</label>
+        <select class="form-control mr-2" id="sort" name="sort">
+            {% for value, label in sort_options %}
+            <option value="{{ value }}"{{ ' selected' if value == sort }}>{{ label }}</option>
+            {% endfor %}
+        </select>
+        <button class="btn btn-primary mr-2" type="submit">Search</button>
+        <a class="btn btn-outline-secondary" id="clear-filters" href="{{ url_for('index') }}">Clear</a>
+    </form>
+    {% endif %}
+
     {% if entries %}
     <table class="table table-bordered table-hover">
         <thead>
@@ -26,18 +48,18 @@
                 </span>
             </td>
             <td>
-                <form class="d-inline" action="{{ url_for('toggle_entry', id=entry.id) }}" method="post">
+                <form class="d-inline" action="{{ url_for('toggle_entry', id=entry.id, **state) }}" method="post">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button class="{{ 'btn btn-success' if entry.status else 'btn btn-dark'}}" type="submit">
                         Turn Status
                     </button>
                 </form>
                 <a class="btn btn-danger"
-                   href="{{ url_for('confirm_delete_entry', id=entry.id) }}">
+                   href="{{ url_for('confirm_delete_entry', id=entry.id, **state) }}">
                     Delete
                 </a>
                 <a class="btn btn-info"
-                   href="{{ url_for('edit_entry', id=entry.id) }}">
+                   href="{{ url_for('edit_entry', id=entry.id, **state) }}">
                     Edit
                 </a>
             </td>
@@ -45,6 +67,33 @@
         {% endfor %}
         </tbody>
     </table>
+    {% if total_pages > 1 %}
+    {% set base = state.copy() %}
+    {% set _ = base.pop('page', None) %}
+    <nav aria-label="Entries pages" id="pagination">
+        <ul class="pagination justify-content-center">
+            <li class="page-item{{ ' disabled' if page <= 1 }}">
+                <a class="page-link" rel="prev"
+                   href="{{ url_for('index', page=page - 1 if page > 2 else None, **base) if page > 1 else '#' }}">Previous</a>
+            </li>
+            {% for n in range(1, total_pages + 1) %}
+            <li class="page-item{{ ' active' if n == page }}">
+                <a class="page-link" href="{{ url_for('index', page=n if n > 1 else None, **base) }}"
+                   {% if n == page %}aria-current="page"{% endif %}>{{ n }}</a>
+            </li>
+            {% endfor %}
+            <li class="page-item{{ ' disabled' if page >= total_pages }}">
+                <a class="page-link" rel="next"
+                   href="{{ url_for('index', page=page + 1, **base) if page < total_pages else '#' }}">Next</a>
+            </li>
+        </ul>
+    </nav>
+    {% endif %}
+    {% elif has_entries %}
+    <div class="text-center text-muted py-5" id="no-results">
+        <p class="lead">No entries match your search or filters.</p>
+        <a class="btn btn-primary" href="{{ url_for('index') }}">Clear filters</a>
+    </div>
     {% else %}
     <div class="text-center text-muted py-5" id="empty-state">
         <p class="lead">No entries yet.</p>
